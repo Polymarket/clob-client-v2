@@ -1,23 +1,14 @@
 import { resolve } from "node:path";
 import { config as dotenvConfig } from "dotenv";
-import { createPublicClient, encodeFunctionData, http, maxUint256, parseAbi } from "viem";
+import { createPublicClient, http, parseAbi } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { polygon, polygonAmoy } from "viem/chains";
 
-import { Chain } from "../../src";
-import { getContractConfig } from "../../src/config";
+import { Chain, getMissingTradingApprovals } from "../../src";
 
 dotenvConfig({ path: resolve(__dirname, "../../.env") });
 
 const WALLET_ABI = parseAbi(["function nonce() view returns (uint256)"]);
-const ERC20_ABI = parseAbi([
-	"function allowance(address,address) view returns (uint256)",
-	"function approve(address,uint256) returns (bool)",
-]);
-const CTF_ABI = parseAbi([
-	"function isApprovedForAll(address,address) view returns (bool)",
-	"function setApprovalForAll(address,bool)",
-]);
 
 const BATCH_EIP712_TYPES = {
 	Batch: [
@@ -163,7 +154,6 @@ async function main() {
 
 	const chainId = isMainnet ? Chain.POLYGON : Chain.AMOY;
 	const viemChain = isMainnet ? polygon : polygonAmoy;
-	const contracts = getContractConfig(chainId);
 
 	const account = privateKeyToAccount(pk);
 	const publicClient = createPublicClient({ chain: viemChain, transport: http(rpcUrl) });
@@ -171,60 +161,24 @@ async function main() {
 	console.log(`Signer:         ${account.address}`);
 	console.log(`Deposit wallet: ${wallet}`);
 	console.log(`Chain ID:       ${chainId}`);
-	console.log(`USDC:           ${contracts.collateral}`);
-	console.log(`CTF:            ${contracts.conditionalTokens}`);
-	console.log(`Exchange V2:    ${contracts.exchangeV2}`);
 
-	const usdc = contracts.collateral as `0x${string}`;
-	const ctf = contracts.conditionalTokens as `0x${string}`;
-	const exchange = contracts.exchangeV2 as `0x${string}`;
-
-	const [usdcAllowanceCtf, usdcAllowanceExchange, ctfApprovedExchange] = await Promise.all([
-		publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: "allowance", args: [wallet, ctf] }),
-		publicClient.readContract({ address: usdc, abi: ERC20_ABI, functionName: "allowance", args: [wallet, exchange] }),
-		publicClient.readContract({ address: ctf, abi: CTF_ABI, functionName: "isApprovedForAll", args: [wallet, exchange] }),
-	]);
-
-	console.log(`\nCurrent state:`);
-	console.log(`  USDC → CTF:         ${usdcAllowanceCtf}`);
-	console.log(`  USDC → Exchange V2: ${usdcAllowanceExchange}`);
-	console.log(`  CTF  → Exchange V2: ${ctfApprovedExchange}`);
-
-	const needsUsdcCtf = usdcAllowanceCtf === 0n;
-	const needsUsdcExchange = usdcAllowanceExchange === 0n;
-	const needsCtfExchange = !ctfApprovedExchange;
-
-	if (!needsUsdcCtf && !needsUsdcExchange && !needsCtfExchange) {
+	// Every approval the trading gateway requires on CTF Exchange V2, NegRisk CTF
+	// Exchange V2 and Exchange V3, including partial pUSD allowances to raise.
+	const missing = await getMissingTradingApprovals(publicClient, wallet, chainId);
+	if (missing.length === 0) {
 		console.log("\nAll approvals already set — nothing to do");
 		return;
 	}
+	console.log(`\nMissing approvals: ${missing.map((a) => a.id).join(", ")}`);
 
 	console.log("\nLogging into Gamma...");
 	const cookies = await gammaLogin(account, chainId, gammaUrl);
 
-	if (needsUsdcCtf) {
-		console.log("\nApproving USDC → CTF...");
-		const nonce = await publicClient.readContract({ address: wallet, abi: WALLET_ABI, functionName: "nonce" });
-		const data = encodeFunctionData({ abi: ERC20_ABI, functionName: "approve", args: [ctf, maxUint256] });
-		const txnId = await submitBatch(account, chainId, wallet, factory, nonce, [{ target: usdc, value: 0n, data }], cookies, relayerUrl);
-		await pollConfirmed(txnId, relayerUrl);
-	}
-
-	if (needsUsdcExchange) {
-		console.log("\nApproving USDC → Exchange V2...");
-		const nonce = await publicClient.readContract({ address: wallet, abi: WALLET_ABI, functionName: "nonce" });
-		const data = encodeFunctionData({ abi: ERC20_ABI, functionName: "approve", args: [exchange, maxUint256] });
-		const txnId = await submitBatch(account, chainId, wallet, factory, nonce, [{ target: usdc, value: 0n, data }], cookies, relayerUrl);
-		await pollConfirmed(txnId, relayerUrl);
-	}
-
-	if (needsCtfExchange) {
-		console.log("\nSetting CTF approval for Exchange V2...");
-		const nonce = await publicClient.readContract({ address: wallet, abi: WALLET_ABI, functionName: "nonce" });
-		const data = encodeFunctionData({ abi: CTF_ABI, functionName: "setApprovalForAll", args: [exchange, true] });
-		const txnId = await submitBatch(account, chainId, wallet, factory, nonce, [{ target: ctf, value: 0n, data }], cookies, relayerUrl);
-		await pollConfirmed(txnId, relayerUrl);
-	}
+	console.log("\nApproving in one batch...");
+	const nonce = await publicClient.readContract({ address: wallet, abi: WALLET_ABI, functionName: "nonce" });
+	const calls = missing.map(({ to, data }) => ({ target: to, value: 0n, data }));
+	const txnId = await submitBatch(account, chainId, wallet, factory, nonce, calls, cookies, relayerUrl);
+	await pollConfirmed(txnId, relayerUrl);
 
 	console.log("\nAll approvals done");
 }
