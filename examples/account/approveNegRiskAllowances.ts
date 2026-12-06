@@ -1,19 +1,17 @@
 import { resolve } from "node:path";
 import { config as dotenvConfig } from "dotenv";
-import { createPublicClient, createWalletClient, http, maxUint256 } from "viem";
+import { createPublicClient, createWalletClient, http } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { polygon, polygonAmoy } from "viem/chains";
 
-import { Chain } from "../../src";
-import { getContractConfig } from "../../src/config";
-import { ctfAbi } from "../abi/ctfAbi";
-import { usdcAbi } from "../abi/usdcAbi";
+import { Chain, getContractConfig, getMissingTradingApprovals } from "../../src";
 
 dotenvConfig({ path: resolve(import.meta.dirname, "../../.env") });
 
 /**
- * NegRisk markets require separate allowances
- * for the NegRiskCtfExchange and the NegRiskAdapter.
+ * Sets only the approvals for trading NegRisk markets on the NegRisk CTF Exchange V2:
+ * a maxUint256 pUSD allowance (buys) and setApprovalForAll on Conditional Tokens (sells).
+ * Use approveAllowances.ts to set the approvals for every exchange at once.
  */
 
 function getClients(chainId: Chain) {
@@ -33,85 +31,15 @@ async function main() {
 	const chainId = parseInt(`${process.env.CHAIN_ID || Chain.AMOY}`) as Chain;
 	const { account, walletClient, publicClient } = getClients(chainId);
 	console.log(`Address: ${account.address}, chainId: ${chainId}`);
+	console.log(`NegRisk CTF Exchange V2: ${getContractConfig(chainId).negRiskExchangeV2}`);
 
-	const contractConfig = getContractConfig(chainId);
+	const missing = (await getMissingTradingApprovals(publicClient, account.address, chainId))
+		.filter(approval => approval.id.includes("NegRisk"));
 
-	console.log(`usdc: ${contractConfig.collateral}`);
-	console.log(`ctf: ${contractConfig.conditionalTokens}`);
-
-	const usdcAllowanceNegRiskAdapter = await publicClient.readContract({
-		address: contractConfig.collateral as `0x${string}`,
-		abi: usdcAbi,
-		functionName: "allowance",
-		args: [account.address, contractConfig.negRiskAdapter as `0x${string}`],
-	});
-	console.log(`usdcAllowanceNegRiskAdapter: ${usdcAllowanceNegRiskAdapter}`);
-
-	const usdcAllowanceNegRiskExchange = await publicClient.readContract({
-		address: contractConfig.collateral as `0x${string}`,
-		abi: usdcAbi,
-		functionName: "allowance",
-		args: [account.address, contractConfig.negRiskExchange as `0x${string}`],
-	});
-
-	const conditionalTokensAllowanceNegRiskExchange = await publicClient.readContract({
-		address: contractConfig.conditionalTokens as `0x${string}`,
-		abi: ctfAbi,
-		functionName: "isApprovedForAll",
-		args: [account.address, contractConfig.negRiskExchange as `0x${string}`],
-	});
-
-	const conditionalTokensAllowanceNegRiskAdapter = await publicClient.readContract({
-		address: contractConfig.conditionalTokens as `0x${string}`,
-		abi: ctfAbi,
-		functionName: "isApprovedForAll",
-		args: [account.address, contractConfig.negRiskAdapter as `0x${string}`],
-	});
-
-	// for splitting through the NegRiskAdapter
-	if (!(usdcAllowanceNegRiskAdapter > 0n)) {
-		const hash = await walletClient.writeContract({
-			address: contractConfig.collateral as `0x${string}`,
-			abi: usdcAbi,
-			functionName: "approve",
-			args: [contractConfig.negRiskAdapter as `0x${string}`, maxUint256],
-			gasPrice: BigInt(100_000_000_000),
-			gas: BigInt(200_000),
-		});
-		console.log(`Setting USDC allowance for NegRiskAdapter: ${hash}`);
-	}
-	if (!(usdcAllowanceNegRiskExchange > 0n)) {
-		const hash = await walletClient.writeContract({
-			address: contractConfig.collateral as `0x${string}`,
-			abi: usdcAbi,
-			functionName: "approve",
-			args: [contractConfig.negRiskExchange as `0x${string}`, maxUint256],
-			gasPrice: BigInt(100_000_000_000),
-			gas: BigInt(200_000),
-		});
-		console.log(`Setting USDC allowance for NegRiskExchange: ${hash}`);
-	}
-	if (!conditionalTokensAllowanceNegRiskExchange) {
-		const hash = await walletClient.writeContract({
-			address: contractConfig.conditionalTokens as `0x${string}`,
-			abi: ctfAbi,
-			functionName: "setApprovalForAll",
-			args: [contractConfig.negRiskExchange as `0x${string}`, true],
-			gasPrice: BigInt(100_000_000_000),
-			gas: BigInt(200_000),
-		});
-		console.log(`Setting Conditional Tokens allowance for NegRiskExchange: ${hash}`);
-	}
-	if (!conditionalTokensAllowanceNegRiskAdapter) {
-		const hash = await walletClient.writeContract({
-			address: contractConfig.conditionalTokens as `0x${string}`,
-			abi: ctfAbi,
-			functionName: "setApprovalForAll",
-			args: [contractConfig.negRiskAdapter as `0x${string}`, true],
-			gasPrice: BigInt(100_000_000_000),
-			gas: BigInt(200_000),
-		});
-		console.log(`Setting Conditional Tokens allowance for NegRiskAdapter: ${hash}`);
+	for (const { id, to, data } of missing) {
+		const hash = await walletClient.sendTransaction({ to, data });
+		await publicClient.waitForTransactionReceipt({ hash });
+		console.log(`${id}: ${hash}`);
 	}
 	console.log("Allowances set");
 }

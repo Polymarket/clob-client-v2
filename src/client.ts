@@ -168,17 +168,11 @@ import {
 
 export { adjustBuyAmountForFees } from "./fees/index.js";
 
-const RESOLVE_TRADES_TIMEOUT_MS = 30_000;
-const RESOLVE_TRADES_POLL_INTERVAL_MS = 250;
-const FAILED_TRADE_STATUS = "FAILED";
-
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-// A trade is resolved once execution reached a terminal outcome: it either
-// carries a settlement transaction hash or it failed and never will.
-const isTradeResolved = (trade: Trade): boolean =>
-	trade.status.toUpperCase() === FAILED_TRADE_STATUS ||
-	Boolean(trade.transaction_hash && trade.transaction_hash.length > 0);
+// CONFIRMED is a trade's only final status: a FAILED trade can still be
+// retried and confirmed.
+const isTradeConfirmed = (trade?: Trade): boolean => trade?.status.toUpperCase() === "CONFIRMED";
 
 const toApiError = (result: ApiErrorResponse): ApiError => {
 	const message = typeof result.error === "string" ? result.error : JSON.stringify(result.error);
@@ -1193,12 +1187,9 @@ export class ClobClient {
 	}
 
 	/**
-	 * Posts an order to the CLOB.
-	 *
-	 * When the order matches, the response carries the settlement transaction
-	 * hashes of its fills in `transactionsHashes`, resolved on a best-effort
-	 * basis. If a hash is not available yet, the fill's trade can be followed
-	 * via `tradeIDs`.
+	 * Posts an order to the CLOB and returns the server's reply as soon as it
+	 * arrives. Settlement is asynchronous: a matched order's trades are in
+	 * `tradeIDs`, which {@link waitForTradeSettlement} can wait on.
 	 */
 	public async postOrder<T extends OrderType = OrderType.GTC>(
 		order: SignedOrder,
@@ -1240,11 +1231,7 @@ export class ClobClient {
 
 		if (this._isOrderVersionMismatch(res)) await this.resolveVersion(true);
 
-		const response: OrderResponse = this.throwIfError(res);
-		if (deferExec) {
-			return response;
-		}
-		return this.resolveTransactionsHashes(response);
+		return this.throwIfError(res);
 	}
 
 	public async postOrders(
@@ -1294,74 +1281,37 @@ export class ClobClient {
 
 		if (this._isOrderVersionMismatch(res)) await this.resolveVersion(true);
 
-		const responses: OrderResponse[] = this.throwIfError(res);
-		if (deferExec || !Array.isArray(responses)) {
-			return responses;
-		}
-		return Promise.all(responses.map(response => this.resolveTransactionsHashes(response)));
+		return this.throwIfError(res);
 	}
 
-	// Polls the given trades until every one reaches a terminal execution
-	// outcome (it carries a settlement transaction hash or its status is
-	// FAILED) or the polling window elapses. Best-effort: returns whatever
-	// trades resolved in time and never throws.
-	private async waitForResolvedTrades(tradeIDs: string[]): Promise<Trade[]> {
-		const ids = [...new Set(tradeIDs.filter(id => id.length > 0))];
-		if (ids.length === 0) return [];
-
-		const resolved = new Map<string, Trade>();
-		const requestedIDs = new Set(ids);
-		const deadline = Date.now() + RESOLVE_TRADES_TIMEOUT_MS;
+	/**
+	 * Waits until every trade in `tradeIDs` (from an order response) is
+	 * CONFIRMED, polling `getTrades`. Resolves with the latest state of each
+	 * trade, in input order, once all are confirmed or `timeoutMs` elapses;
+	 * on timeout, check each trade's `status`. A failed poll is retried.
+	 */
+	public async waitForTradeSettlement(
+		tradeIDs: string[],
+		{ timeoutMs = 30_000, pollIntervalMs = 250 } = {},
+	): Promise<Trade[]> {
+		this.canL2Auth();
+		const ids = [...new Set(tradeIDs.filter(Boolean))];
+		const latest = new Map<string, Trade>();
+		const deadline = Date.now() + timeoutMs;
 
 		for (;;) {
-			const pending = ids.filter(id => !resolved.has(id));
-			// A failed poll must never reject a successfully posted order;
-			// treat it as "not resolved yet" and let the loop retry.
+			const pending = ids.filter(id => !isTradeConfirmed(latest.get(id)));
 			const pages = await Promise.all(
 				pending.map(id => this.getTrades({ id }, true).catch(() => [] as Trade[])),
 			);
-			for (const trades of pages) {
-				for (const trade of trades) {
-					if (isTradeResolved(trade) && requestedIDs.has(trade.id)) {
-						resolved.set(trade.id, trade);
-					}
-				}
+			for (const trade of pages.flat()) {
+				if (pending.includes(trade.id)) latest.set(trade.id, trade);
 			}
-
-			if (ids.every(id => resolved.has(id)) || Date.now() >= deadline) {
-				return ids
-					.map(id => resolved.get(id))
-					.filter((trade): trade is Trade => trade !== undefined);
+			if (ids.every(id => isTradeConfirmed(latest.get(id))) || Date.now() >= deadline) {
+				return ids.flatMap(id => latest.get(id) ?? []);
 			}
-			await sleep(RESOLVE_TRADES_POLL_INTERVAL_MS);
+			await sleep(pollIntervalMs);
 		}
-	}
-
-	// Fills `transactionsHashes` on an order response whose trades executed
-	// asynchronously (the server returned `tradeIDs` without hashes), by
-	// polling the trades until they resolve. Best-effort: on timeout the
-	// response is returned with whatever hashes resolved, which may be none.
-	// Trades that failed execution never contribute a hash.
-	private async resolveTransactionsHashes(response: OrderResponse): Promise<OrderResponse> {
-		if (response.transactionsHashes && response.transactionsHashes.length > 0) {
-			return response;
-		}
-
-		const tradeIDs = response.tradeIDs ?? [];
-		if (tradeIDs.length === 0) {
-			return response;
-		}
-
-		const resolvedTrades = await this.waitForResolvedTrades(tradeIDs);
-		const transactionsHashes = resolvedTrades
-			.filter(trade => trade.status.toUpperCase() !== FAILED_TRADE_STATUS)
-			.map(trade => trade.transaction_hash)
-			.filter((hash): hash is string => Boolean(hash));
-
-		if (transactionsHashes.length === 0) {
-			return response;
-		}
-		return { ...response, transactionsHashes };
 	}
 
 	public async cancelOrder(payload: OrderPayload): Promise<any> {

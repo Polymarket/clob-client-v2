@@ -59,8 +59,8 @@ export interface OrderResponse {
 	errorMsg: string;
 	orderID: string;
 	/**
-	 * Settlement transaction hashes for the order's trades, returned on a
-	 * best-effort basis when the order matched.
+	 * Settlement transaction hashes, only when the server includes them. Use
+	 * `waitForTradeSettlement(tradeIDs)` to wait for settlement.
 	 */
 	transactionsHashes?: string[];
 	/** IDs of the trades created when the order matched. */

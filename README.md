@@ -83,6 +83,38 @@ const resp = await client.createAndPostMarketOrder(
 console.log(resp);
 ```
 
+### Settlement
+
+`postOrder`, `postOrders` and the `createAndPost*` helpers return the server's reply as soon
+as it arrives. Settlement is asynchronous and the reply may carry no `transactionsHashes`.
+To wait for a matched order's trades to settle, pass its `tradeIDs` to
+`waitForTradeSettlement`, which resolves once every trade is `CONFIRMED` (a `FAILED` trade
+can still be retried and confirmed) or the timeout elapses:
+
+```ts
+const resp = await client.postOrder(order, OrderType.FOK);
+const trades = await client.waitForTradeSettlement(resp.tradeIDs ?? [], { timeoutMs: 30_000 });
+const settled = trades.every(trade => trade.status === "CONFIRMED");
+```
+
+### Trading approvals
+
+An order is rejected (HTTP 400, `missing approvals: <ids>`) unless the maker approved the
+exchange it trades on: a pUSD allowance of `maxUint256` for buys, where a smaller allowance
+counts as missing, and `setApprovalForAll` on the position token for sells. These are needed
+on CTF Exchange V2, NegRisk CTF Exchange V2 and Exchange V3. Set the missing ones from an
+EOA with viem clients:
+
+```ts
+import { approveTradingAllowances, getMissingTradingApprovals } from "@polymarket/clob-client-v2";
+
+const missing = await getMissingTradingApprovals(publicClient, address, chainId); // [{ id, to, data }]
+await approveTradingAllowances(publicClient, walletClient, chainId); // sends and waits for each
+```
+
+For a smart wallet, send the `{ to, data }` calls from `getMissingTradingApprovals` in one
+batch: see [approveDepositWalletAllowances.ts](examples/account/approveDepositWalletAllowances.ts).
+
 ### Warm up order cache metadata
 
 The first order on a new client fetches the order version and the market's tick size,
