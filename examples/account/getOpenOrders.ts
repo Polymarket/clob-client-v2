@@ -27,8 +27,9 @@ async function main() {
 	};
 	const clobClient = new ClobClient({ host, chain: chainId, signer: walletClient, creds });
 
-	console.log(await clobClient.getOpenOrders({ asset_id: NO }));
-	console.log(await clobClient.getOpenOrders({ asset_id: YES }));
+	// asset_id must be sent with the market it belongs to
+	console.log(await clobClient.getOpenOrders({ market: CONDITION_ID, asset_id: NO }));
+	console.log(await clobClient.getOpenOrders({ market: CONDITION_ID, asset_id: YES }));
 	console.log(await clobClient.getOpenOrders({ market: CONDITION_ID }));
 
 	// only first page - do not paginate

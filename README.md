@@ -162,6 +162,10 @@ try {
 }
 ```
 
+`getOpenOrders` sends `asset_id` only together with `market` (the asset's condition ID), for example
+`getOpenOrders({ market: CONDITION_ID, asset_id: TOKEN_ID })`. From December 14, 2026 the CLOB answers
+400 to `asset_id` without `market`, so the client throws before it sends such a request.
+
 Methods that collect every page of a list (`getTrades`, `getOpenOrders`, `getPreMigrationOrders`,
 `getEarningsForUserForDay`, `getUserEarningsAndMarketsConfig`, `getCurrentRewards`,
 `getRawRewardsForMarket`) throw `ApiError` when any page fails, with or without `throwOnError`,

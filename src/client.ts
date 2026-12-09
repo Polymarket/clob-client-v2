@@ -1145,6 +1145,9 @@ export class ClobClient {
 		next_cursor?: string,
 	): Promise<OpenOrdersResponse> {
 		this.canL2Auth();
+		if (params?.asset_id && !params.market?.trim()) {
+			throw new Error("getOpenOrders requires market when asset_id is set");
+		}
 		const endpoint = GET_OPEN_ORDERS;
 		const l2HeaderArgs = {
 			method: GET,

@@ -152,11 +152,23 @@ export interface BuilderTradeParams extends TradeParams {
 	builder_code: string;
 }
 
-export interface OpenOrderParams {
-	id?: string;
-	market?: string;
-	asset_id?: string;
-}
+/**
+ * Filters for `getOpenOrders`.
+ *
+ * `asset_id` must be sent together with `market` (the asset's condition ID).
+ * From December 14, 2026 the CLOB answers 400 to `asset_id` without `market`.
+ */
+export type OpenOrderParams =
+	| {
+			id?: string;
+			market?: string;
+			asset_id?: undefined;
+	  }
+	| {
+			id?: string;
+			market: string;
+			asset_id: string;
+	  };
 
 export enum Chain {
 	POLYGON = 137,
