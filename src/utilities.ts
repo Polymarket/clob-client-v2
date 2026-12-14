@@ -48,7 +48,8 @@ export const generateOrderBookSummaryHash = async (
 		);
 	}
 	orderbook.hash = "";
-	const data = new TextEncoder().encode(JSON.stringify(orderbook));
+	const { epoch: _epoch, seq: _seq, ...hashable } = orderbook;
+	const data = new TextEncoder().encode(JSON.stringify(hashable));
 	const hashBuffer = await globalThis.crypto.subtle.digest("SHA-1", data);
 	const hashArray = Array.from(new Uint8Array(hashBuffer));
 	const hash = hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
