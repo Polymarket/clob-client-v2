@@ -211,6 +211,40 @@ export interface OrderBookSummary {
 	neg_risk: boolean;
 	hash: string;
 	last_trade_price: string;
+	version?: string;
+	epoch?: string;
+	seq?: number;
+}
+
+export interface WsBookEvent {
+	market: string;
+	asset_id: string;
+	bids: OrderSummary[];
+	asks: OrderSummary[];
+	timestamp?: string;
+	hash?: string;
+	event_type?: string;
+	epoch?: string;
+	seq?: number;
+}
+
+export interface WsPriceChangeEntry {
+	asset_id: string;
+	price: string;
+	size: string;
+	side: "BUY" | "SELL" | string;
+	hash?: string;
+	best_bid?: string;
+	best_ask?: string;
+	epoch?: string;
+	seq?: number;
+}
+
+export interface WsPriceChangeEvent {
+	market: string;
+	price_changes: WsPriceChangeEntry[];
+	timestamp?: string;
+	event_type?: string;
 }
 
 export interface OrderSummary {
