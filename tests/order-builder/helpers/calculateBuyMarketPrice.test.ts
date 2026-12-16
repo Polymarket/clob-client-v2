@@ -92,3 +92,14 @@ describe("calculateBuyMarketPrice FAK", () => {
 		expect(calculateBuyMarketPrice(positions, 100, OrderType.FAK)).toBe(0.5);
 	});
 });
+
+describe("calculateBuyMarketPrice exact liquidity", () => {
+	it("FOK fills when the asks add up to exactly the amount", () => {
+		// 321.4 * 0.5 + 336.2 * 0.5 = 328.8, but the float sum is 328.79999999999995
+		const positions = [
+			{ price: "0.5", size: "321.4" },
+			{ price: "0.5", size: "336.2" },
+		] as OrderSummary[];
+		expect(calculateBuyMarketPrice(positions, 328.8, OrderType.FOK)).toBe(0.5);
+	});
+});

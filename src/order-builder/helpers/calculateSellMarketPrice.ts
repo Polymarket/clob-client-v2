@@ -1,4 +1,5 @@
 import { type OrderSummary, OrderType } from "../../types/index.js";
+import { toScaledBigInt } from "./exactDecimal.js";
 
 /**
  * calculateSellMarketPrice calculates the market price to sell a shares
@@ -14,7 +15,10 @@ export const calculateSellMarketPrice = (
 	if (!positions.length) {
 		throw new Error("no match");
 	}
-	let sum = 0;
+	// Sum as exact fixed-point: float sums like 160.7 + 168.1 land just below the real
+	// total and would make an exactly fillable FOK order look unfillable.
+	const target = toScaledBigInt(amountToMatch);
+	let sum = 0n;
 	/*
     Bids:
     [
@@ -26,8 +30,8 @@ export const calculateSellMarketPrice = (
     */
 	for (let i = positions.length - 1; i >= 0; i--) {
 		const p = positions[i];
-		sum += parseFloat(p.size);
-		if (sum >= amountToMatch) {
+		sum += toScaledBigInt(p.size);
+		if (sum >= target) {
 			return parseFloat(p.price);
 		}
 	}
