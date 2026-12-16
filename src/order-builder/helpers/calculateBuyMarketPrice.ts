@@ -1,4 +1,5 @@
 import { type OrderSummary, OrderType } from "../../types/index.js";
+import { SCALE_FACTOR, toScaledBigInt } from "./exactDecimal.js";
 
 /**
  * calculateBuyMarketPrice calculates the market price to buy a $$ amount
@@ -14,7 +15,11 @@ export const calculateBuyMarketPrice = (
 	if (!positions.length) {
 		throw new Error("no match");
 	}
-	let sum = 0;
+	// Sum as exact fixed-point (size * price carries two scale factors): float sums like
+	// 160.7 + 168.1 land just below the real total and would make an exactly fillable
+	// FOK order look unfillable.
+	const target = toScaledBigInt(amountToMatch) * SCALE_FACTOR;
+	let sum = 0n;
 	/*
     Asks:
     [
@@ -26,8 +31,8 @@ export const calculateBuyMarketPrice = (
     */
 	for (let i = positions.length - 1; i >= 0; i--) {
 		const p = positions[i];
-		sum += parseFloat(p.size) * parseFloat(p.price);
-		if (sum >= amountToMatch) {
+		sum += toScaledBigInt(p.size) * toScaledBigInt(p.price);
+		if (sum >= target) {
 			return parseFloat(p.price);
 		}
 	}

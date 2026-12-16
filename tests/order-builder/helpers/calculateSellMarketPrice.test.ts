@@ -86,3 +86,14 @@ describe("calculateSellMarketPrice FAK", () => {
 		expect(calculateSellMarketPrice(positions, 600, OrderType.FAK)).toBe(0.5);
 	});
 });
+
+describe("calculateSellMarketPrice exact liquidity", () => {
+	it("FOK fills when the bids add up to exactly the amount", () => {
+		// 160.7 + 168.1 is 328.79999999999995 as a float sum
+		const positions = [
+			{ price: "0.4", size: "160.7" },
+			{ price: "0.5", size: "168.1" },
+		] as OrderSummary[];
+		expect(calculateSellMarketPrice(positions, 328.8, OrderType.FOK)).toBe(0.4);
+	});
+});
