@@ -982,14 +982,18 @@ export class ClobClient {
 			"userUSDCBalance" in orderToSign &&
 			orderToSign.userUSDCBalance !== undefined
 		) {
+			const requestedAmount = orderToSign.size * orderToSign.price;
 			const adjustedAmount = await this.adjustBuyAmountForBalance(
 				assetID,
-				orderToSign.size * orderToSign.price,
+				requestedAmount,
 				orderToSign.price,
 				orderToSign.userUSDCBalance,
 				orderToSign.builderCode,
 			);
-			orderToSign.size = adjustedAmount / orderToSign.price;
+			// Less than half a USDC base unit is float noise, not a real balance cap.
+			if (requestedAmount - adjustedAmount > 5e-7) {
+				orderToSign.size = adjustedAmount / orderToSign.price;
+			}
 		}
 
 		const negRisk =
