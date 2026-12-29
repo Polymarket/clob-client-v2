@@ -957,6 +957,30 @@ describe("fee calculations", () => {
 			expect(signedOrder.takerAmount).toBe("100000000");
 		});
 
+		it.each([
+			{ price: 0.47, tickSize: "0.01", userUSDCBalance: 1000, makerAmount: "2350000" },
+			{ price: 0.94, tickSize: "0.01", userUSDCBalance: 1000, makerAmount: "4700000" },
+			{ price: 0.494, tickSize: "0.001", userUSDCBalance: 1000, makerAmount: "2470000" },
+			{ price: 0.07, tickSize: "0.01", userUSDCBalance: 0.35, makerAmount: "350000" },
+		] as const)("keeps a 5 share V2 BUY limit at $price with balance $userUSDCBalance", async ({
+			price,
+			tickSize,
+			userUSDCBalance,
+			makerAmount,
+		}) => {
+			const client = createCachedClient();
+			client.tickSizes[tokenID] = tickSize;
+			client.feeInfos[tokenID] = { rate: 0, exponent: 0 };
+
+			const signedOrder = await client.createOrder(
+				{ tokenID, price, size: 5, side: Side.BUY, userUSDCBalance },
+				{ tickSize },
+			);
+
+			expect(signedOrder.takerAmount).toBe("5000000");
+			expect(signedOrder.makerAmount).toBe(makerAmount);
+		});
+
 		it("leaves V2 SELL limit size unchanged with userUSDCBalance", async () => {
 			const client = createCachedClient(20);
 			const order: UserOrderV2 = {
